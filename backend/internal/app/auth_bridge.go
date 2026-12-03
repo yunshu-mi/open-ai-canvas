@@ -30,6 +30,16 @@ type (
 	LinuxDOSettingRequest      = auth.LinuxDOSettingRequest
 	PublicLinuxDOSetting       = auth.PublicLinuxDOSetting
 	LinuxDOCallbackResult      = auth.OAuthCallbackResult
+	JimengImportRequest        = auth.JimengImportRequest
+	JimengImportResult         = auth.JimengImportResult
+	JimengCanvasConnection     = auth.JimengCanvasConnection
+	JimengCanvasNode           = auth.JimengCanvasNode
+	JimengImportIssue          = auth.JimengImportIssue
+	JimengImportMetadata       = auth.JimengImportMetadata
+	JimengImportWarning        = auth.JimengImportWarning
+	JimengMedia                = auth.JimengMedia
+	JimengMediaRequest         = auth.JimengMediaRequest
+	JimengResolvedMedia        = auth.JimengResolvedMedia
 )
 
 type authHost struct {
@@ -224,6 +234,15 @@ func (s *Service) BeginOIDCLogin(ctx context.Context, next string, acceptedTerms
 func (s *Service) CompleteOIDCLogin(ctx context.Context, state, code string, login LoginContext) (*auth.OAuthCallbackResult, error) {
 	return s.authDomain().CompleteOIDCLogin(ctx, state, code, login)
 }
+
+func (s *Service) ImportJimeng(userID, canvasProjectID, projectID string) (*JimengImportResult, error) {
+	return s.authDomain().ImportJimeng(userID, canvasProjectID, projectID)
+}
+
+func (s *Service) ResolveJimengMedia(userID, canvasProjectID, projectID string, resourceIDs []string) ([]JimengResolvedMedia, error) {
+	return s.authDomain().ResolveJimengMedia(userID, canvasProjectID, projectID, resourceIDs)
+}
+
 func hashPassword(password string) (string, error) {
 	return auth.HashPassword(password)
 }

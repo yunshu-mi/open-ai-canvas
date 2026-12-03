@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -185,6 +186,12 @@ func (s *Service) removeUnreferencedLocalObject(objectKey, playbackKey string) b
 	if err := s.deleteLocalResourceObject(objectKey); err != nil {
 		slog.Warn("resource offload local cleanup failed", "error", err)
 		return false
+	}
+	for _, thumbnailKey := range []string{assets.ThumbnailObjectKey(objectKey), assets.LegacyThumbnailObjectKey(objectKey)} {
+		if err := s.deleteLocalResourceObject(thumbnailKey); err != nil {
+			slog.Warn("resource offload thumbnail cleanup failed", "error", err)
+			return false
+		}
 	}
 	if playbackKey != "" {
 		if err := os.Remove(filepath.Join(s.dataDir, playbackDirName, filepath.Base(playbackKey))); err != nil && !errors.Is(err, os.ErrNotExist) {
