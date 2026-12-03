@@ -65,8 +65,8 @@ func TestResourceThumbnailLocalDeliveryAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer download.Stream.Body.Close()
 	body, err := io.ReadAll(download.Stream.Body)
+	download.Stream.Body.Close()
 	if err != nil || download.Access.ActualVariant != assets.VariantOriginal || !bytes.Equal(body, original) {
 		t.Fatalf("original download = %s, %d bytes, %v", download.Access.ActualVariant, len(body), err)
 	}
