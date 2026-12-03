@@ -2,92 +2,250 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
-	"image/png"
+	"image/jpeg"
+	_ "image/png"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 )
 
-// Local static images are prepared once, using the existing thumbnail columns.
-// The storage lock also prevents deletion while the derivative is published.
-func (s *Service) ensureLocalResourceThumbnail(resource *model.Resource) error {
-	if resource.Provider != "local" || resource.Status != model.ResourceStatusReady || resource.Kind != "image" ||
-		(resource.MimeType != "image/png" && resource.MimeType != "image/jpeg") || resource.ThumbnailStatus == "ready" {
-		return nil
+const (
+	resourceThumbnailConcurrency  = 2
+	resourceThumbnailQueueSize    = 100
+	resourceThumbnailTimeout      = 20 * time.Second
+	resourceThumbnailRefreshDelay = 2 * time.Second
+	resourceThumbnailSourceBytes  = 32 << 20
+	resourceThumbnailSourcePixels = 20 << 20
+	resourceThumbnailEdge         = 512
+	resourceThumbnailSmallBytes   = 64 << 10
+	resourceThumbnailMimeType     = "image/jpeg"
+)
+
+type resourceThumbnailWorker struct {
+	mu      sync.Mutex
+	queue   chan string
+	pending map[string]struct{}
+}
+
+func resourceThumbnailEligible(resource *model.Resource) bool {
+	if resource.Kind != "image" || resource.ObjectKey == "" || resource.Size > resourceThumbnailSourceBytes {
+		return false
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	current, err := s.repo.ResourceForUser(resource.UserID, resource.ID)
-	if err != nil {
-		return err
+	switch resource.MimeType {
+	case "image/jpeg", "image/png", "image/webp":
+		return true
+	default:
+		return false
 	}
-	if current.Status != model.ResourceStatusReady {
-		return errors.New("资源尚未就绪")
+}
+
+func (s *Service) startResourceThumbnailWorker() {
+	worker := &s.resourceThumbnails
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	queue := make(chan string, resourceThumbnailQueueSize)
+	pending := make(map[string]struct{})
+	worker.queue, worker.pending = queue, pending
+	for range resourceThumbnailConcurrency {
+		s.runWorkerLoop(func(ctx context.Context) {
+			for ctx.Err() == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case id := <-queue:
+					s.prepareResourceThumbnail(ctx, id)
+					worker.mu.Lock()
+					delete(pending, id)
+					worker.mu.Unlock()
+				}
+			}
+		})
 	}
-	if current.ThumbnailStatus == "ready" {
-		*resource = *current
-		return nil
+}
+
+func (s *Service) describePendingResourceThumbnail(resource *model.Resource, access *ResourceAccess) {
+	if access.RequestedVariant != assets.VariantThumbnail || resource.ThumbnailStatus != "" || !resourceThumbnailEligible(resource) {
+		return
 	}
-	file, err := os.Open(filepath.Join(s.dataDir, "resources", filepath.FromSlash(current.ObjectKey)))
-	if err != nil {
-		return err
+	worker := &s.resourceThumbnails
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if worker.queue == nil {
+		return
 	}
-	defer file.Close()
-	config, format, err := image.DecodeConfig(file)
-	if err != nil {
-		return err
-	}
-	if (format != "png" && format != "jpeg") || config.Width <= 0 || config.Height <= 0 || config.Width > 64_000_000/config.Height {
-		return errors.New("图片格式或像素数不支持缩略图")
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	source, _, err := image.Decode(file)
-	if err != nil {
-		return err
-	}
-	width, height := config.Width, config.Height
-	if width > assets.ThumbnailMaxEdge || height > assets.ThumbnailMaxEdge {
-		if width >= height {
-			height = max(1, height*assets.ThumbnailMaxEdge/width)
-			width = assets.ThumbnailMaxEdge
-		} else {
-			width = max(1, width*assets.ThumbnailMaxEdge/height)
-			height = assets.ThumbnailMaxEdge
+	access.FallbackReason = "thumbnail_processing"
+	if _, pending := worker.pending[resource.ID]; !pending {
+		select {
+		case worker.queue <- resource.ID:
+			worker.pending[resource.ID] = struct{}{}
+		default:
+			access.FallbackReason = "thumbnail_queue_full"
 		}
 	}
-	thumbnail := image.NewNRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(thumbnail, thumbnail.Bounds(), source, source.Bounds(), draw.Src, nil)
-	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, thumbnail); err != nil {
-		return err
+	if refresh := access.IssuedAt.Add(resourceThumbnailRefreshDelay); refresh.Before(access.RefreshAt) {
+		access.RefreshAt = refresh
 	}
-	objectKey := assets.ThumbnailObjectKey(current.ObjectKey)
-	size := int64(encoded.Len())
-	if err := writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(objectKey)), &encoded); err != nil {
-		return err
+}
+
+type resourceThumbnail struct {
+	bytes  []byte
+	width  int
+	height int
+}
+
+func (s *Service) prepareResourceThumbnail(ctx context.Context, id string) {
+	resource, err := s.repo.Resource(id)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			slog.Warn("resource thumbnail lookup failed", "resourceId", id, "error", err)
+		}
+		return
 	}
-	updated, err := s.repo.UpdateResourceThumbnail(current.UserID, current.ID, map[string]any{
-		"thumbnail_status": "ready", "thumbnail_mime_type": "image/png", "thumbnail_size": size,
-		"thumbnail_width": width, "thumbnail_height": height, "width": config.Width, "height": config.Height,
-	})
-	if err != nil || !updated {
-		_ = s.deleteLocalResourceObject(objectKey)
+	if resource.Status != model.ResourceStatusReady || resource.ThumbnailStatus != "" || !resourceThumbnailEligible(resource) {
+		return
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, resourceThumbnailTimeout)
+	defer cancel()
+	thumbnail, stage, err := s.buildResourceThumbnail(buildCtx, resource)
+	values := map[string]any{"thumbnail_status": model.ThumbnailStatusNone}
+	if err != nil {
+		if ctx.Err() != nil {
+			if stage == "write" {
+				s.cleanupUnreferencedResourceThumbnail(resource)
+			}
+			return
+		}
+		slog.Warn("resource thumbnail generation failed", "resourceId", id, "stage", stage)
+		values["thumbnail_status"] = model.ThumbnailStatusFailed
+	} else if len(thumbnail.bytes) > 0 {
+		values = map[string]any{
+			"thumbnail_status": model.ThumbnailStatusReady, "thumbnail_mime_type": resourceThumbnailMimeType,
+			"thumbnail_size": len(thumbnail.bytes), "thumbnail_width": thumbnail.width, "thumbnail_height": thumbnail.height,
+		}
+	}
+	updated, err := s.repo.UpdateResourceThumbnail(resource, values)
+	if err != nil {
+		slog.Warn("resource thumbnail metadata update failed", "resourceId", id, "error", err)
+	}
+	if !updated && (len(thumbnail.bytes) > 0 || stage == "write") {
+		s.cleanupUnreferencedResourceThumbnail(resource)
+	}
+}
+
+func (s *Service) buildResourceThumbnail(ctx context.Context, resource *model.Resource) (resourceThumbnail, string, error) {
+	var source io.ReadCloser
+	var setting ossSettingValue
+	if resource.Provider == "local" {
+		file, err := os.Open(s.resourceObjectPath(resource.ObjectKey))
 		if err != nil {
-			return err
+			return resourceThumbnail{}, "open", err
 		}
-		return NotFound("资源不存在")
+		source = file
+	} else {
+		var err error
+		setting, err = s.ossSettingForResource(resource.UserID, resource)
+		if err != nil {
+			return resourceThumbnail{}, "storage_settings", err
+		}
+		setting = s.storageSettingWithRuntimePolicy(setting)
+		stream, err := storage.GetOriginObjectRangeContext(ctx, setting, resource.ObjectKey, "")
+		if err != nil {
+			return resourceThumbnail{}, "read_origin", err
+		}
+		source = stream.Body
 	}
-	current.ThumbnailStatus, current.ThumbnailMimeType, current.ThumbnailSize = "ready", "image/png", size
-	current.ThumbnailWidth, current.ThumbnailHeight = width, height
-	current.Width, current.Height = config.Width, config.Height
-	*resource = *current
-	return nil
+	data, err := io.ReadAll(io.LimitReader(source, resourceThumbnailSourceBytes+1))
+	_ = source.Close()
+	if err != nil {
+		return resourceThumbnail{}, "read", err
+	}
+	thumbnail, err := resizeResourceThumbnail(data)
+	if err != nil || len(thumbnail.bytes) == 0 {
+		return thumbnail, "resize", err
+	}
+	if err := ctx.Err(); err != nil {
+		return resourceThumbnail{}, "resize", err
+	}
+	key := assets.ThumbnailObjectKey(resource.ObjectKey)
+	if resource.Provider == "local" {
+		err = writeLocalResourceThumbnail(s.resourceObjectPath(key), thumbnail.bytes)
+	} else {
+		_, err = putOSSObjectContext(ctx, setting, key, resourceThumbnailMimeType, int64(len(thumbnail.bytes)), bytes.NewReader(thumbnail.bytes))
+	}
+	if err != nil {
+		return resourceThumbnail{}, "write", err
+	}
+	return thumbnail, "", nil
+}
+
+func resizeResourceThumbnail(data []byte) (resourceThumbnail, error) {
+	if len(data) > resourceThumbnailSourceBytes {
+		return resourceThumbnail{}, nil
+	}
+	metadata, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return resourceThumbnail{}, err
+	}
+	longest := max(metadata.Width, metadata.Height)
+	if metadata.Width <= 0 || metadata.Height <= 0 || metadata.Width > resourceThumbnailSourcePixels/metadata.Height || (longest <= resourceThumbnailEdge && len(data) <= resourceThumbnailSmallBytes) {
+		return resourceThumbnail{}, nil
+	}
+	source, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return resourceThumbnail{}, err
+	}
+	width := max(1, metadata.Width*min(longest, resourceThumbnailEdge)/longest)
+	height := max(1, metadata.Height*min(longest, resourceThumbnailEdge)/longest)
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(target, target.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, source.Bounds(), draw.Over, nil)
+	var output bytes.Buffer
+	if err := jpeg.Encode(&output, target, &jpeg.Options{Quality: 80}); err != nil {
+		return resourceThumbnail{}, err
+	}
+	return resourceThumbnail{bytes: output.Bytes(), width: width, height: height}, nil
+}
+
+func (s *Service) resourceObjectPath(key string) string {
+	return filepath.Join(s.dataDir, "resources", filepath.FromSlash(key))
+}
+
+func writeLocalResourceThumbnail(destination string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(destination), ".thumb-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), destination)
+}
+
+func (s *Service) cleanupUnreferencedResourceThumbnail(resource *model.Resource) {
+	references, err := s.repo.ResourceStorageReferenceCount(resource, nil)
+	if err != nil {
+		slog.Warn("resource thumbnail cleanup reference check failed", "resourceId", resource.ID, "error", err)
+		return
+	}
+	if references == 0 {
+		job := resourceObjectDeletionJob(resource.UserID, resource, assets.ThumbnailObjectKey(resource.ObjectKey), time.Now())
+		if err := s.repo.EnqueueResourceDeletionJob(&job); err != nil {
+			slog.Warn("resource thumbnail cleanup enqueue failed", "resourceId", resource.ID, "error", err)
+		}
+	}
 }

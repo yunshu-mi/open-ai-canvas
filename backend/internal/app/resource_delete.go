@@ -263,23 +263,25 @@ func resourceDeletionJobs(userID string, physicalObjects map[string]*model.Resou
 	jobs := make([]model.ResourceDeletionJob, 0, len(keys))
 	for _, key := range keys {
 		resource := physicalObjects[key]
-		jobs = append(jobs, model.ResourceDeletionJob{
-			ID: newID(), UserID: userID, ResourceID: resource.ID,
-			Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,
-			StorageSettingID: resource.StorageSettingID, ObjectKey: resource.ObjectKey,
-			Status: model.ResourceDeletionStatusPending, NextAttemptAt: now,
-		})
+		jobs = append(jobs, resourceObjectDeletionJob(userID, resource, resource.ObjectKey, now))
+		if resource.ThumbnailStatus == model.ThumbnailStatusReady || (resource.Status == model.ResourceStatusReady && resourceThumbnailEligible(resource) && resource.ThumbnailStatus != model.ThumbnailStatusNone) {
+			jobs = append(jobs, resourceObjectDeletionJob(userID, resource, assets.StoredThumbnailObjectKey(resource), now))
+		}
 		// 云端播放副本是独立对象；资源记录删除后只能由 outbox 保留其对象键。
 		if resource.Provider != "local" && resource.PlaybackStatus == model.PlaybackStatusReady && resource.PlaybackObjectKey != "" && resource.PlaybackObjectKey != resource.ObjectKey {
-			jobs = append(jobs, model.ResourceDeletionJob{
-				ID: newID(), UserID: userID, ResourceID: resource.ID,
-				Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,
-				StorageSettingID: resource.StorageSettingID, ObjectKey: resource.PlaybackObjectKey,
-				Status: model.ResourceDeletionStatusPending, NextAttemptAt: now,
-			})
+			jobs = append(jobs, resourceObjectDeletionJob(userID, resource, resource.PlaybackObjectKey, now))
 		}
 	}
 	return jobs
+}
+
+func resourceObjectDeletionJob(userID string, resource *model.Resource, objectKey string, now time.Time) model.ResourceDeletionJob {
+	return model.ResourceDeletionJob{
+		ID: newID(), UserID: userID, ResourceID: resource.ID,
+		Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,
+		StorageSettingID: resource.StorageSettingID, ObjectKey: objectKey,
+		Status: model.ResourceDeletionStatusPending, NextAttemptAt: now,
+	}
 }
 
 type resourceUsage struct {
@@ -358,7 +360,7 @@ func (s *Service) deleteStoredResourceObject(userID string, resource *model.Reso
 	}
 	switch strings.ToLower(strings.TrimSpace(resource.Provider)) {
 	case "", "local":
-		if err := s.deleteLocalResourceObject(assets.ThumbnailObjectKey(resource.ObjectKey)); err != nil {
+		if err := s.deleteLocalResourceObject(assets.StoredThumbnailObjectKey(resource)); err != nil {
 			return err
 		}
 		return s.deleteLocalResourceObject(resource.ObjectKey)

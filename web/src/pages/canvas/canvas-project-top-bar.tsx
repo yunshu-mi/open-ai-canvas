@@ -1,7 +1,7 @@
 import { workspacePath } from "@/lib/workspace-routes";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Clapperboard, Focus, FolderKanban, Home, LayoutGrid, Workflow, LoaderCircle, Menu, Moon, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Sun, Trash2, Undo2, Upload } from "lucide-react";
+import { Clapperboard, Focus, FolderKanban, Home, ImagePlus, LayoutGrid, Workflow, LoaderCircle, Menu, Moon, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Sun, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 
@@ -45,6 +45,7 @@ type CanvasProjectHeadingProps = {
 
 type CanvasTopBarProps = Pick<CanvasProjectHeadingProps, "view" | "onViewChange" | "onOpenSearch"> & {
     projectHeading?: ReactNode;
+    onImportJimeng: () => void;
     onShare?: () => void;
     shortcutRequestNonce: number;
     onEnterFocusMode: () => void;
@@ -179,7 +180,7 @@ export function CanvasProjectHeading({
     );
 }
 
-export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onShare, shortcutRequestNonce, onEnterFocusMode, onThemeChange, shortDramaGuide }: CanvasTopBarProps) {
+export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportJimeng, onShare, shortcutRequestNonce, onEnterFocusMode, onThemeChange, shortDramaGuide }: CanvasTopBarProps) {
     const colorTheme = useCanvasThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
     const dockStyle = canvasDockStyle(theme, theme.node.text);
@@ -209,6 +210,11 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                             onClick={onOpenSearch}
                             aria-label="搜索画布节点"
                         />
+                    </CanvasTopBarTooltip>
+                    <CanvasTopBarTooltip label="导入即梦画布">
+                        <Button type="text" className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium" style={{ color: theme.node.text }} icon={<ImagePlus className="size-4" />} onClick={onImportJimeng} aria-label="导入即梦画布">
+                            <span className="hidden lg:inline">导入即梦</span>
+                        </Button>
                     </CanvasTopBarTooltip>
                     {user && creditsEnabled ? (
                         <CanvasTopBarTooltip label="打开积分中心">
