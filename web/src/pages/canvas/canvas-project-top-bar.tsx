@@ -212,7 +212,14 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                         />
                     </CanvasTopBarTooltip>
                     <CanvasTopBarTooltip label="导入即梦画布">
-                        <Button type="text" className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium" style={{ color: theme.node.text }} icon={<ImagePlus className="size-4" />} onClick={onImportJimeng} aria-label="导入即梦画布">
+                        <Button
+                            type="text"
+                            className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium"
+                            style={{ color: theme.node.text }}
+                            icon={<ImagePlus className="size-4" />}
+                            onClick={onImportJimeng}
+                            aria-label="导入即梦画布"
+                        >
                             <span className="hidden lg:inline">导入即梦</span>
                         </Button>
                     </CanvasTopBarTooltip>
