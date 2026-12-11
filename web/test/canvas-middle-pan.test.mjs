@@ -117,7 +117,7 @@ function harness(k = 1, boxSelectEnabled = true) {
                 clientX: 300, clientY: 250,
                 ...overrides,
             });
-            Object.defineProperties(event, { currentTarget: { value: container }, target: { value: container } });
+            Object.defineProperties(event, { currentTarget: { value: container }, target: { value: container }, nativeEvent: { value: event } });
             if (type === "pointerdown") element.props.onPointerDown(event);
             else if (type === "contextmenu") element.props.onContextMenu(event);
             else window.dispatchEvent(event);

@@ -11,11 +11,12 @@ const build = await Bun.build({
     plugins: [{
         name: "zoom-control-renderer",
         setup(builder) {
-            builder.onResolve({ filter: /^react$|^react\/jsx-(?:dev-)?runtime$|^lucide-react$|canvas-zoom-readout$/ }, ({ path }) => ({ path, namespace: "test" }));
+            builder.onResolve({ filter: /^react$|^react\/jsx-(?:dev-)?runtime$|^lucide-react$|canvas-zoom-readout$|use-media-query$/ }, ({ path }) => ({ path, namespace: "test" }));
             builder.onLoad({ filter: /.*/, namespace: "test" }, ({ path }) => ({
                 contents: path === "react" ? "export const { useState, useRef, useEffect, useEffect: useLayoutEffect, useCallback, useId } = globalThis.hooks;"
                     : path.startsWith("react/") ? "export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx; export const jsxDEV = jsx;"
                     : path === "lucide-react" ? "export const CircleDashed='svg',Focus='svg',Grip='svg',HelpCircle='svg',Map='svg',Minus='svg',Plus='svg',RotateCcw='svg',Search='svg';"
+                    : path.endsWith("use-media-query") ? "export const useMediaQuery = () => false;"
                     : "export const CanvasZoomReadout = 'readout'; export const useCanvasZoomPercent = () => globalThis.readout;",
                 loader: "js",
             }));
