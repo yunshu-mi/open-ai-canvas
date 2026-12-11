@@ -1,11 +1,13 @@
 import { workspacePath } from "@/lib/workspace-routes";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Clapperboard, Focus, FolderKanban, Home, ImagePlus, LayoutGrid, Workflow, LoaderCircle, Menu, Moon, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Sun, Trash2, Undo2, Upload } from "lucide-react";
+import { Clapperboard, CloudDownload, CopyPlus, Ellipsis, Focus, FolderKanban, Home, ImagePlus, LayoutGrid, Workflow, LoaderCircle, Menu, Moon, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Sun, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 
 import { WorkspaceCreditGiftMark } from "@/components/layout/workspace-credit-gift-mark";
+import { WorkspaceAccountMenu } from "@/components/layout/workspace-account-menu";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
@@ -46,6 +48,7 @@ type CanvasProjectHeadingProps = {
 type CanvasTopBarProps = Pick<CanvasProjectHeadingProps, "view" | "onViewChange" | "onOpenSearch"> & {
     projectHeading?: ReactNode;
     onImportJimeng: () => void;
+    onImportCanvas?: () => void;
     onShare?: () => void;
     shortcutRequestNonce: number;
     onEnterFocusMode: () => void;
@@ -92,7 +95,9 @@ export function CanvasProjectHeading({
             <CanvasTopBarTooltip label="打开画布菜单">
                 <Dropdown
                     trigger={["click"]}
+                    rootClassName="canvas-project-menu"
                     menu={{
+                        style: { maxHeight: "calc(100dvh - var(--canvas-topbar-h) - var(--space-4))", overflowY: "auto", overscrollBehavior: "contain" },
                         items: [
                             {
                                 key: "view",
@@ -180,14 +185,17 @@ export function CanvasProjectHeading({
     );
 }
 
-export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportJimeng, onShare, shortcutRequestNonce, onEnterFocusMode, onThemeChange, shortDramaGuide }: CanvasTopBarProps) {
+export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportJimeng, onImportCanvas, onShare, shortcutRequestNonce, onEnterFocusMode, onThemeChange, shortDramaGuide }: CanvasTopBarProps) {
     const colorTheme = useCanvasThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
     const dockStyle = canvasDockStyle(theme, theme.node.text);
     const user = useUserStore((state) => state.user);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
+    const compact = useMediaQuery("(max-width: 767px)");
     const { availableMicrocredits, refreshing } = useWalletBalance(user?.id, creditsEnabled);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const [importMenuOpen, setImportMenuOpen] = useState(false);
 
     useEffect(() => {
         if (shortcutRequestNonce > 0) setShortcutsOpen(true);
@@ -201,7 +209,34 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                 <CanvasViewSwitch view={view} onChange={onViewChange} dockStyle={dockStyle} theme={theme} />
 
                 <div className="canvas-topbar-cluster canvas-topbar-tools-cluster pointer-events-auto col-start-3 row-start-1 flex items-center gap-2 justify-self-end" style={dockStyle}>
-                    <CanvasTopBarTooltip label="搜索画布节点">
+                    {compact ? (
+                        <>
+                            <Dropdown
+                                trigger={["click"]}
+                                placement="bottomRight"
+                                rootClassName="canvas-mobile-actions-menu"
+                                menu={{
+                                    style: { maxHeight: "calc(100dvh - var(--canvas-topbar-h) - var(--space-4))", overflowY: "auto", overscrollBehavior: "contain" },
+                                    items: [
+                                        { key: "search", icon: <Search className="size-4" />, label: "搜索节点", onClick: onOpenSearch },
+                                        { key: "focus", icon: <Focus className="size-4" />, label: "进入专注模式", onClick: onEnterFocusMode },
+                                        ...(onShare ? [{ key: "share", icon: <Share2 className="size-4" />, label: "分享画布", onClick: onShare }] : []),
+                                        ...(shortDramaGuide ? [{ key: "guide", icon: <Clapperboard className="size-4" />, label: shortDramaGuide.collapsed ? "展开短剧流程" : "收起短剧流程", onClick: shortDramaGuide.onToggle }] : []),
+                                        { type: "divider" },
+                                        ...(onImportCanvas ? [{ key: "canvas-zip", icon: <CopyPlus className="size-4" />, label: "导入画布 ZIP", onClick: onImportCanvas }] : []),
+                                        { key: "jimeng", icon: <ImagePlus className="size-4" />, label: "导入即梦画布", onClick: onImportJimeng },
+                                    ],
+                                }}
+                            >
+                                <button type="button" className="canvas-topbar-action canvas-mobile-actions-trigger grid place-items-center rounded-full" aria-label="画布操作">
+                                    <Ellipsis className="size-5" />
+                                </button>
+                            </Dropdown>
+                            <WorkspaceAccountMenu showSpaceCredits={creditsEnabled && teamsEnabled} />
+                        </>
+                    ) : (
+                        <>
+                            {/* <CanvasTopBarTooltip label="搜索画布节点">
                         <Button
                             type="text"
                             className="canvas-topbar-action !hidden !h-10 !w-10 !min-w-10 !rounded-xl !p-0 lg:!inline-flex"
@@ -210,67 +245,80 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                             onClick={onOpenSearch}
                             aria-label="搜索画布节点"
                         />
-                    </CanvasTopBarTooltip>
-                    <CanvasTopBarTooltip label="导入即梦画布">
-                        <Button
-                            type="text"
-                            className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium"
-                            style={{ color: theme.node.text }}
-                            icon={<ImagePlus className="size-4" />}
-                            onClick={onImportJimeng}
-                            aria-label="导入即梦画布"
-                        >
-                            <span className="hidden lg:inline">导入即梦</span>
-                        </Button>
-                    </CanvasTopBarTooltip>
-                    {user && creditsEnabled ? (
-                        <CanvasTopBarTooltip label="打开积分中心">
-                            <button
-                                type="button"
-                                className="canvas-topbar-action inline-flex h-9 min-w-[5.5rem] items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium tabular-nums"
-                                style={{ color: theme.node.text }}
-                                aria-label="打开积分中心"
-                                onClick={() => openWorkspaceWallet()}
-                            >
-                                {refreshing && availableMicrocredits === null ? <LoaderCircle className="size-3.5 animate-spin opacity-60" style={{ color: theme.accent.primary }} /> : <WorkspaceCreditGiftMark className="is-compact" />}
-                                <span>{availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })}</span>
-                            </button>
-                        </CanvasTopBarTooltip>
-                    ) : null}
-                    <CanvasTopBarTooltip label={colorTheme === "dark" ? "切换浅色画布" : "切换深色画布"}>
-                        <AnimatedThemeToggler
-                            className="canvas-topbar-action canvas-topbar-theme-button grid size-10 place-items-center rounded-xl focus-visible:outline-none focus-visible:ring-2"
-                            style={{ color: theme.node.text }}
-                            theme={colorTheme}
-                            onThemeChange={onThemeChange}
-                            aria-label={colorTheme === "dark" ? "切换浅色画布" : "切换深色画布"}
-                            aria-pressed={colorTheme === "dark"}
-                        >
-                            {colorTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                        </AnimatedThemeToggler>
-                    </CanvasTopBarTooltip>
-                    <CanvasTopBarTooltip label="进入专注模式（Shift + Ctrl/Cmd + F）">
-                        <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Focus className="size-4" />} onClick={onEnterFocusMode} aria-label="进入专注模式" />
-                    </CanvasTopBarTooltip>
-                    {shortDramaGuide ? (
-                        <CanvasTopBarTooltip label={shortDramaGuide.collapsed ? "展开短剧流程" : "收起短剧流程"}>
-                            <Button
-                                type="text"
-                                className="canvas-topbar-action !h-10 !rounded-xl !px-2 !font-medium"
-                                style={{ color: theme.node.text, background: shortDramaGuide.collapsed ? undefined : theme.toolbar.activeBg }}
-                                icon={<Clapperboard className="size-4" />}
-                                onClick={shortDramaGuide.onToggle}
-                                aria-label="短剧流程"
-                                aria-pressed={!shortDramaGuide.collapsed}
-                            >
-                                <span className="tabular-nums">{shortDramaGuide.progress.completedCount}/5</span>
-                            </Button>
-                        </CanvasTopBarTooltip>
-                    ) : null}
-                    {onShare && (
-                        <CanvasTopBarTooltip label="分享画布">
-                            <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Share2 className="size-4" />} onClick={onShare} aria-label="分享画布" />
-                        </CanvasTopBarTooltip>
+                    </CanvasTopBarTooltip> */}
+                            <CanvasTopBarTooltip label="导入第三方画布" suppressed={importMenuOpen}>
+                                <Dropdown
+                                    trigger={["click"]}
+                                    placement="bottomRight"
+                                    onOpenChange={setImportMenuOpen}
+                                    menu={{
+                                        items: [
+                                            ...(onImportCanvas ? [{ key: "canvas-zip", icon: <CopyPlus className="size-4" />, label: "导入画布 ZIP", onClick: onImportCanvas }] : []),
+                                            { key: "jimeng", icon: <ImagePlus className="size-4" />, label: "导入即梦画布", onClick: onImportJimeng },
+                                        ],
+                                    }}
+                                >
+                                    <Button
+                                        type="text"
+                                        className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium"
+                                        style={{ color: theme.node.text }}
+                                        icon={<CloudDownload className="size-4" />}
+                                        aria-label="导入第三方画布"
+                                    >
+                                        <span className="hidden lg:inline">导入画布</span>
+                                    </Button>
+                                </Dropdown>
+                            </CanvasTopBarTooltip>
+                            {user && creditsEnabled ? (
+                                <CanvasTopBarTooltip label="打开积分中心">
+                                    <button
+                                        type="button"
+                                        className="canvas-topbar-action inline-flex h-9 min-w-[5.5rem] items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium tabular-nums"
+                                        style={{ color: theme.node.text }}
+                                        aria-label="打开积分中心"
+                                        onClick={() => openWorkspaceWallet()}
+                                    >
+                                        {refreshing && availableMicrocredits === null ? <LoaderCircle className="size-3.5 animate-spin opacity-60" style={{ color: theme.accent.primary }} /> : <WorkspaceCreditGiftMark className="is-compact" />}
+                                        <span>{availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })}</span>
+                                    </button>
+                                </CanvasTopBarTooltip>
+                            ) : null}
+                            <CanvasTopBarTooltip label={colorTheme === "dark" ? "切换浅色画布" : "切换深色画布"}>
+                                <AnimatedThemeToggler
+                                    className="canvas-topbar-action canvas-topbar-theme-button grid size-10 place-items-center rounded-xl focus-visible:outline-none focus-visible:ring-2"
+                                    style={{ color: theme.node.text }}
+                                    theme={colorTheme}
+                                    onThemeChange={onThemeChange}
+                                    aria-label={colorTheme === "dark" ? "切换浅色画布" : "切换深色画布"}
+                                    aria-pressed={colorTheme === "dark"}
+                                >
+                                    {colorTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                                </AnimatedThemeToggler>
+                            </CanvasTopBarTooltip>
+                            <CanvasTopBarTooltip label="进入专注模式（Shift + Ctrl/Cmd + F）">
+                                <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Focus className="size-4" />} onClick={onEnterFocusMode} aria-label="进入专注模式" />
+                            </CanvasTopBarTooltip>
+                            {shortDramaGuide ? (
+                                <CanvasTopBarTooltip label={shortDramaGuide.collapsed ? "展开短剧流程" : "收起短剧流程"}>
+                                    <Button
+                                        type="text"
+                                        className="canvas-topbar-action !h-10 !rounded-xl !px-2 !font-medium"
+                                        style={{ color: theme.node.text, background: shortDramaGuide.collapsed ? undefined : theme.toolbar.activeBg }}
+                                        icon={<Clapperboard className="size-4" />}
+                                        onClick={shortDramaGuide.onToggle}
+                                        aria-label="短剧流程"
+                                        aria-pressed={!shortDramaGuide.collapsed}
+                                    >
+                                        <span className="tabular-nums">{shortDramaGuide.progress.completedCount}/5</span>
+                                    </Button>
+                                </CanvasTopBarTooltip>
+                            ) : null}
+                            {onShare && (
+                                <CanvasTopBarTooltip label="分享画布">
+                                    <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Share2 className="size-4" />} onClick={onShare} aria-label="分享画布" />
+                                </CanvasTopBarTooltip>
+                            )}
+                        </>
                     )}
                 </div>
             </div>
